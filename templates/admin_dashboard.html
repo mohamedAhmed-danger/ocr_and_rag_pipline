@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Revvy AI — Internal Review Dashboard</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background: #0f1115;
+            color: #e5e7eb;
+            padding: 2rem;
+        }
+        h1 {
+            margin-bottom: 0.25rem;
+            font-size: 1.6rem;
+        }
+        .subtitle {
+            color: #9ca3af;
+            margin-bottom: 1.5rem;
+            font-size: 0.9rem;
+        }
+        .run-card {
+            background: #171a21;
+            border: 1px solid #2a2e38;
+            border-radius: 14px;
+            padding: 1.25rem;
+            margin-bottom: 1.5rem;
+            display: grid;
+            grid-template-columns: 260px 1fr;
+            gap: 1.5rem;
+        }
+        @media (max-width: 800px) {
+            .run-card { grid-template-columns: 1fr; }
+        }
+        .run-image img {
+            width: 100%;
+            border-radius: 10px;
+            border: 1px solid #2a2e38;
+            object-fit: contain;
+            max-height: 320px;
+            background: #000;
+        }
+        .run-meta {
+            font-size: 0.8rem;
+            color: #9ca3af;
+            margin-top: 0.5rem;
+        }
+        .run-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            margin-bottom: 0.75rem;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+        }
+        .run-id {
+            font-weight: 700;
+            font-size: 1.05rem;
+            color: #f9fafb;
+        }
+        .run-cost {
+            font-size: 0.85rem;
+            color: #34d399;
+            font-weight: 600;
+        }
+        .error-banner {
+            background: rgba(239, 68, 68, 0.12);
+            border: 1px solid rgba(239, 68, 68, 0.35);
+            color: #fca5a5;
+            padding: 0.6rem 0.9rem;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            margin-bottom: 0.75rem;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.85rem;
+        }
+        th, td {
+            text-align: left;
+            padding: 0.4rem 0.6rem;
+            border-bottom: 1px solid #2a2e38;
+        }
+        th {
+            color: #9ca3af;
+            font-weight: 600;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+        .no-match {
+            color: #f87171;
+        }
+        .conf-high { color: #34d399; }
+        .conf-mid  { color: #fbbf24; }
+        .conf-low  { color: #f87171; }
+        .empty-state {
+            text-align: center;
+            padding: 4rem 1rem;
+            color: #6b7280;
+        }
+        details summary {
+            cursor: pointer;
+            color: #60a5fa;
+            font-size: 0.8rem;
+            margin-top: 0.5rem;
+        }
+        pre {
+            background: #0b0d11;
+            padding: 0.75rem;
+            border-radius: 8px;
+            font-size: 0.75rem;
+            overflow-x: auto;
+            margin-top: 0.5rem;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+    </style>
+</head>
+<body>
+    <h1>Revvy AI — Internal Review Dashboard</h1>
+    <p class="subtitle">All processed prescriptions, newest first. Not linked anywhere in the app.</p>
+
+    {% if runs|length == 0 %}
+        <div class="empty-state">No runs recorded yet.</div>
+    {% endif %}
+
+    {% for run in runs %}
+    <div class="run-card">
+        <div class="run-image">
+            {% if run.image_filename %}
+                <img src="{{ url_for('static', filename=run.image_filename) }}" alt="Prescription photo">
+            {% else %}
+                <div style="color:#6b7280; font-size:0.85rem;">No image saved</div>
+            {% endif %}
+            <div class="run-meta">
+                #{{ run.id }} — {{ run.created_at }}<br>
+                Tokens: {{ run.total_tokens }}
+            </div>
+        </div>
+
+        <div class="run-body">
+            <div class="run-header">
+                <span class="run-id">Run #{{ run.id }}</span>
+                <span class="run-cost">${{ "%.6f"|format(run.total_cost_usd) }}</span>
+            </div>
+
+            {% if run.error %}
+                <div class="error-banner">⚠ {{ run.error }}</div>
+            {% endif %}
+
+            {% if run.labs_result|length > 0 %}
+            <table>
+                <thead>
+                    <tr>
+                        <th>OCR Query</th>
+                        <th>Matched Test</th>
+                        <th>Confidence</th>
+                        <th>Reason</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for lab in run.labs_result %}
+                    <tr>
+                        <td>{{ lab.original_query }}</td>
+                        <td class="{{ 'no-match' if lab.canonical_name == 'No Match Found' else '' }}">
+                            {{ lab.canonical_name }}
+                        </td>
+                        <td class="{{ 'conf-high' if lab.confidence >= 0.9 else ('conf-mid' if lab.confidence >= 0.7 else 'conf-low') }}">
+                            {{ "%.2f"|format(lab.confidence) }}
+                        </td>
+                        <td>{{ lab.reason }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% endif %}
+
+            {% if run.ocr_raw|length > 0 %}
+            <details>
+                <summary>Raw OCR output ({{ run.ocr_raw|length }} items)</summary>
+                <pre>{{ run.ocr_raw | tojson(indent=2) }}</pre>
+            </details>
+            {% endif %}
+        </div>
+    </div>
+    {% endfor %}
+</body>
+</html>

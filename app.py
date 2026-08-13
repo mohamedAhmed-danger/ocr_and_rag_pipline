@@ -7,10 +7,9 @@ from dotenv import load_dotenv
 # Fix Windows console UTF-8 printing
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
-
-from models.models import db
 from graph import LabRAGGraph
 from ocr.classify import extract_tests
+from models.models import db, PipelineRun
 
 load_dotenv()
 
@@ -31,35 +30,50 @@ graph = LabRAGGraph()
 def index():
     return render_template("index.html")
 
+import uuid
+
 @app.route("/api/process", methods=["POST"])
 def process():
+    run_record = PipelineRun()
+    saved_image_rel_path = None
+
     try:
         ocr_tests = []
         step_usages = []
+        raw_results = []
 
         print("\n==================================================", flush=True)
         print("[Revvy AI OCR Layer] PIPELINE EXECUTION STARTED", flush=True)
         print("==================================================", flush=True)
 
-        # Handle image file upload
         if "file" in request.files and request.files["file"].filename != "":
             file = request.files["file"]
+
+            # Save a permanent copy for the admin review dashboard
+            history_dir = os.path.join("static", "history_uploads")
+            os.makedirs(history_dir, exist_ok=True)
+            ext = os.path.splitext(file.filename)[1] or ".jpg"
+            unique_name = f"{uuid.uuid4().hex}{ext}"
+            permanent_path = os.path.join(history_dir, unique_name)
+
+            # Also save a temp working copy for OCR processing
             os.makedirs("temp_uploads", exist_ok=True)
             upload_path = os.path.join("temp_uploads", file.filename)
             file.save(upload_path)
-            
+
+            import shutil
+            shutil.copy(upload_path, permanent_path)
+            saved_image_rel_path = f"history_uploads/{unique_name}"
+
             try:
                 print(f"\n--------------------------------------------------", flush=True)
                 print(f"[STEP 1: OCR EXTRACTION] Processing photo: {file.filename}", flush=True)
                 print(f"--------------------------------------------------", flush=True)
 
                 raw_results, ocr_usage = extract_tests(upload_path)
-                
+
                 print(f"  • Extracted {len(raw_results)} item(s) from handwriting", flush=True)
                 if ocr_usage:
-                    print(f"      Tokens: {ocr_usage.get('input_tokens')} in, {ocr_usage.get('output_tokens')} out (Total: {ocr_usage.get('total_tokens')})", flush=True)
-                    print(f"      Cost:   ${ocr_usage.get('total_cost_usd'):.6f} USD (Input: ${ocr_usage.get('input_cost_usd'):.6f}, Output: ${ocr_usage.get('output_cost_usd'):.6f})", flush=True)
-                    
                     step_usages.append({
                         "step": "Step 1: OCR Extraction",
                         "input_tokens": ocr_usage.get("input_tokens", 0),
@@ -83,19 +97,19 @@ def process():
                 ocr_tests = [t.strip() for t in ocr_tests.split("\n") if t.strip()]
 
         if not ocr_tests:
+            run_record.image_filename = saved_image_rel_path
+            run_record.error = "No laboratory test queries detected in document."
+            db.session.add(run_record)
+            db.session.commit()
             print("[OCR] Error: No valid lab test queries detected.", flush=True)
             return jsonify({"error": "No laboratory test queries detected in document."}), 400
 
         print(f"\n[OCR EXTRACTED TESTS] Identified {len(ocr_tests)} raw test query string(s): {ocr_tests}", flush=True)
 
-        # Run multi-test RAG Graph pipeline
         final_state = graph.run(ocr_tests)
-        
-        # Merge graph step usages
         graph_usages = final_state.get("step_usages", [])
         step_usages.extend(graph_usages)
 
-        # Log detailed intermediate node candidate results
         print("\n--------------------------------------------------", flush=True)
         print("[STEP 3: SEARCH CANDIDATES DETAILS]", flush=True)
         print("--------------------------------------------------", flush=True)
@@ -122,46 +136,34 @@ def process():
         print("[FINAL MATCHED LABS RESULTS]", flush=True)
         print(json.dumps({"labs": labs_list}, indent=2, ensure_ascii=False), flush=True)
 
-        # Print Granular Cost & Token Usage Summary across ALL Steps
+        tot_in_tokens = sum(u.get("input_tokens", 0) for u in step_usages)
+        tot_out_tokens = sum(u.get("output_tokens", 0) for u in step_usages)
+        tot_pipeline_cost = sum(u.get("total_cost", 0.0) for u in step_usages)
+        tot_tokens = tot_in_tokens + tot_out_tokens
+
         print("\n==================================================", flush=True)
         print("📊 PIPELINE COST & TOKEN USAGE BREAKDOWN BY STEP", flush=True)
         print("==================================================", flush=True)
-
-        tot_in_tokens = 0
-        tot_out_tokens = 0
-        tot_in_cost = 0.0
-        tot_out_cost = 0.0
-        tot_pipeline_cost = 0.0
-
         for u in step_usages:
-            step_title = u.get("step", "Step")
-            in_tok = u.get("input_tokens", 0)
-            out_tok = u.get("output_tokens", 0)
-            tot_tok = u.get("total_tokens", 0)
-            in_c = u.get("input_cost", 0.0)
-            out_c = u.get("output_cost", 0.0)
-            tot_c = u.get("total_cost", 0.0)
-
-            tot_in_tokens += in_tok
-            tot_out_tokens += out_tok
-            tot_in_cost += in_c
-            tot_out_cost += out_c
-            tot_pipeline_cost += tot_c
-
-            print(f"\n▶ {step_title}:", flush=True)
-            print(f"    Input Tokens:   {in_tok:,}  (Cost: ${in_c:.6f} USD)", flush=True)
-            print(f"    Output Tokens:  {out_tok:,}  (Cost: ${out_c:.6f} USD)", flush=True)
-            print(f"    Step Total:     {tot_tok:,} tokens  |  Cost: ${tot_c:.6f} USD", flush=True)
+            print(f"\n▶ {u.get('step','Step')}:", flush=True)
+            print(f"    Input Tokens:   {u.get('input_tokens',0):,}  (Cost: ${u.get('input_cost',0.0):.6f} USD)", flush=True)
+            print(f"    Output Tokens:  {u.get('output_tokens',0):,}  (Cost: ${u.get('output_cost',0.0):.6f} USD)", flush=True)
+            print(f"    Step Total:     {u.get('total_tokens',0):,} tokens  |  Cost: ${u.get('total_cost',0.0):.6f} USD", flush=True)
 
         print("\n--------------------------------------------------", flush=True)
         print("💰 GRAND TOTAL PIPELINE METRICS:", flush=True)
-        print(f"    Total Input Tokens:   {tot_in_tokens:,}  (Input Cost: ${tot_in_cost:.6f} USD)", flush=True)
-        print(f"    Total Output Tokens:  {tot_out_tokens:,}  (Output Cost: ${tot_out_cost:.6f} USD)", flush=True)
-        print(f"    Total Tokens Used:    {(tot_in_tokens + tot_out_tokens):,}", flush=True)
         print(f"    GRAND TOTAL COST:     ${tot_pipeline_cost:.6f} USD", flush=True)
         print("==================================================\n", flush=True)
 
-        # Return clean final labs list to dashboard (No raw JSON clutter on frontend!)
+        # Save this run to the database for the admin review dashboard
+        run_record.image_filename = saved_image_rel_path
+        run_record.ocr_raw = json.dumps(raw_results, ensure_ascii=False)
+        run_record.labs_result = json.dumps(labs_list, ensure_ascii=False)
+        run_record.total_tokens = tot_tokens
+        run_record.total_cost_usd = round(tot_pipeline_cost, 6)
+        db.session.add(run_record)
+        db.session.commit()
+
         return jsonify({
             "status": "success",
             "labs": labs_list
@@ -169,7 +171,18 @@ def process():
 
     except Exception as e:
         print(f"[APP ERROR] Exception during pipeline execution: {e}", flush=True)
+        try:
+            run_record.image_filename = saved_image_rel_path
+            run_record.error = str(e)
+            db.session.add(run_record)
+            db.session.commit()
+        except Exception:
+            pass
         return jsonify({"error": str(e)}), 500
+@app.route("/revvy-internal")
+def admin_dashboard():
+    runs = PipelineRun.query.order_by(PipelineRun.created_at.desc()).all()
+    return render_template("admin_dashboard.html", runs=[r.to_dict() for r in runs])    
 
 if __name__ == "__main__":
     with app.app_context():

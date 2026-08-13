@@ -39,6 +39,30 @@ class Labs(db.Model):
         }
 
 
+
+class PipelineRun(db.Model):
+    __tablename__ = 'pipeline_runs'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    image_filename = db.Column(db.String(500), nullable=True)  # relative path under static/
+    ocr_raw = db.Column(db.Text, nullable=True)      # JSON: raw OCR items
+    labs_result = db.Column(db.Text, nullable=True)  # JSON: final matched labs
+    total_tokens = db.Column(db.Integer, default=0)
+    total_cost_usd = db.Column(db.Float, default=0.0)
+    error = db.Column(db.Text, nullable=True)  # populated if the run failed
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "image_filename": self.image_filename,
+            "ocr_raw": json.loads(self.ocr_raw) if self.ocr_raw else [],
+            "labs_result": json.loads(self.labs_result) if self.labs_result else [],
+            "total_tokens": self.total_tokens,
+            "total_cost_usd": self.total_cost_usd,
+            "error": self.error,
+        }
 # ---------------------------------------------------------------------------
 # Pydantic Schemas
 # ---------------------------------------------------------------------------

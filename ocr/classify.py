@@ -23,19 +23,106 @@ load_dotenv()  # reads GEMINI_API_KEY (and anything else) from a local .env file
 MODEL = "gemini-3.6-flash"   # use the full model, not flash-lite, for handwriting
 THINKING_LEVEL = "minimal"   # named constant for reasoning depth
 
-PROMPT = """This is a photo of a handwritten lab test order.
+PROMPT = """This is a photo of a handwritten laboratory test order.
 
-Extract every test name written on it. Rules:
-- Transcribe exactly what is written. Do not "correct" or guess a likely
-  real test name if the handwriting is ambiguous.
-- If a word is unclear, still give your best transcription of the raw
-  characters in "raw_text", set confidence to "low", and put your best
-  guess at the real test name in "test_name" (leave it as an empty
-  string if you have no reasonable guess at all).
-- Common lab test abbreviations you may encounter: CBC, LFT, KFT, TSH,
-  HbA1c, RBS, FBS, Lipid Profile, Urine R/E, ESR, CRP -- but do not force
-  a match if that's not actually what's written.
-- Return one object per distinct test/line item found.
+Extract EVERY DISTINCT laboratory test written in the image.
+
+IMPORTANT SEGMENTATION RULES:
+- Return ONE object for EACH distinct laboratory test.
+- If multiple distinct laboratory tests are written on the SAME LINE, split them into separate objects.
+- The physical line on the paper does NOT define the test boundary.
+- Do NOT merge multiple distinct tests just because they appear on the same line.
+- Preserve the original wording in "raw_text".
+- Do NOT expand abbreviations in "raw_text".
+- Do NOT normalize or replace the original text in "raw_text".
+- "test_name" may contain your best interpretation of the test, but do not invent a test that is not supported by the handwriting.
+- If a group of words clearly represents ONE named laboratory test or panel, keep it as ONE object.
+- Do not split a multi-word test name into separate tests.
+- Do not split a named ratio or combined test when it is clearly one laboratory test.
+- If two tests are separated by commas, "&", "and", "/", or spaces, use medical context to determine whether they are separate tests. These separators do NOT automatically mean that they are separate tests.
+- If you see two clearly distinct tests such as "Urea, Creat", return TWO objects.
+- If you see "CBC, Differential" and it clearly refers to a single named CBC differential test/panel, keep it as ONE object.
+- Never add a test merely because it is commonly ordered together with another test.
+
+TRANSCRIPTION RULES:
+- Transcribe exactly what is actually written.
+- Do not "correct" ambiguous handwriting in raw_text.
+- If a word is unclear, give your best transcription of the visible characters in raw_text.
+- Set confidence to "low" when the handwriting is ambiguous.
+- Put your best interpretation in test_name.
+- Leave test_name empty if there is no reasonable interpretation.
+
+COMMON ABBREVIATIONS:
+CBC, LFT, KFT, TSH, HbA1c, RBS, FBS, Lipid Profile,
+Urine R/E, ESR, CRP.
+
+These are only examples of possible abbreviations.
+Do NOT force a match to one of them if it is not actually written.
+
+IMPORTANT EXAMPLES:
+
+Input text:
+"Urea, Creat"
+
+Output:
+[
+  {
+    "test_name": "Urea",
+    "raw_text": "Urea",
+    "confidence": "high"
+  },
+  {
+    "test_name": "Creatinine",
+    "raw_text": "Creat",
+    "confidence": "high"
+  }
+]
+
+Input text:
+"Urea and Creatinine"
+
+Output:
+[
+  {
+    "test_name": "Urea",
+    "raw_text": "Urea",
+    "confidence": "high"
+  },
+  {
+    "test_name": "Creatinine",
+    "raw_text": "Creatinine",
+    "confidence": "high"
+  }
+]
+
+Input text:
+"CBC"
+
+Output:
+[
+  {
+    "test_name": "CBC",
+    "raw_text": "CBC",
+    "confidence": "high"
+  }
+]
+
+Input text:
+"CBC, Differential"
+
+If this clearly refers to one named test/panel, return ONE object.
+
+Input text:
+"Lipid Profile"
+
+Output ONE object.
+
+Input text:
+"Urea / Creatinine Ratio"
+
+Output ONE object because this is a single named ratio test.
+
+Return ONLY the structured JSON array.
 """
 
 # JSON schema for structured output (Gemini's schema format - single type per field,
@@ -47,7 +134,8 @@ RESPONSE_SCHEMA = {
         "properties": {
             "test_name": {
                 "type": "string",
-                "description": "Best-guess normalized test name. Use an empty string if illegible / no reasonable guess.",
+                "description": "Best interpretation of the laboratory test represented by the handwriting. Do not invent a test. Keep empty if there is no reasonable interpretation.",
+
             },
             "raw_text": {
                 "type": "string",

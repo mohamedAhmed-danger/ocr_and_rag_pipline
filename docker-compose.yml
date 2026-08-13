@@ -1,0 +1,16 @@
+services:
+  web:
+    build: .
+    container_name: revvy-ocr-web
+    ports:
+      - "5000:5000"
+    env_file:
+      - .env
+    environment:
+      - SQLITE_DATABASE_PATH=instance/labs.db
+    volumes:
+      # Persist the SQLite DB across container rebuilds/restarts
+      - ./instance:/app/instance
+      # Persist uploaded images shown on the admin review dashboard
+      - ./static/history_uploads:/app/static/history_uploads
+    restart: unless-stopped

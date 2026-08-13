@@ -1,0 +1,9 @@
+python-dotenv
+google-genai
+flask-sqlalchemy
+flask
+pandas
+openpyxl
+faiss-cpu
+rapidfuzz
+pydantic

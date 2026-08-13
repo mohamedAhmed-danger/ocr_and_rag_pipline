@@ -31,11 +31,14 @@ For each OCR test query, you are provided:
 
 Rules:
 1. Reason over each OCR test query independently.
-2. Select the canonical laboratory test ONLY from the candidate options provided in fuzzy_results or semantic_results for that specific test.
+2. Select the canonical laboratory test ONLY from the candidate options provided in fuzzy_results or semantic_results for THAT SPECIFIC query. Never borrow a candidate that appeared under a different query's results.
 3. Do NOT invent laboratory tests, IDs, or canonical names.
-4. Evaluate both string similarity (fuzzy) and medical semantic meaning (semantic). Do not rely solely on raw scores.
-5. If retrieval evidence is insufficient or no candidate is a valid match, return lab_id = -1, canonical_name = "No Match Found", confidence = 0.0, and state why in reason.
-6. Return a structured list 'labs' containing a MatchedLab object for every input OCR query.
+4. STRICT MATCH REQUIREMENT: only select a candidate if it is a direct, unambiguous match for the original_query -- either an exact abbreviation match, an exact name match, or a candidate whose fuzzy_score is 85+ AND whose meaning clearly matches the original_query. A high semantic_score alone is NOT sufficient justification if the test names are not clearly the same test.
+5. If you are choosing between two visually/textually similar but MEDICALLY DIFFERENT tests (for example: Iron vs Ferritin, TIBC vs UIBC, ALT vs AST, Urea vs Uric Acid), and the original_query does not clearly and unambiguously indicate which one, return lab_id = -1, canonical_name = "No Match Found", confidence = 0.0, and explain the ambiguity in reason. Do NOT guess between medically distinct tests.
+6. When uncertain or when evidence is weak/indirect, prefer returning "No Match Found" over selecting a plausible-but-unconfirmed candidate. A missed test can be caught by a human reviewer; a wrong test cannot always be caught.
+7. Return EXACTLY one MatchedLab object per original_query received -- no more, no fewer. Do not add extra tests that were not present in the input queries, even if a nearby candidate looks medically relevant or commonly ordered alongside the requested tests.
+8. Evaluate both string similarity (fuzzy) and medical semantic meaning (semantic), but string/abbreviation exactness should be weighted more heavily than general topical similarity.
+9. Return a structured list 'labs' containing a MatchedLab object for every input OCR query, and only for those queries.
 """
 
 def _get_genai_client():

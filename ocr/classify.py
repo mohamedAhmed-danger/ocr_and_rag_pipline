@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from utils.pricing import calc_usage
-
+from ocr.image_preprocessing import preprocess_image
 load_dotenv()  # reads GEMINI_API_KEY (and anything else) from a local .env file
 
 # ---- Config ----
@@ -116,11 +116,12 @@ def _levenshtein(a, b):
 
 def extract_tests(image_path: str):
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    cleaned_path = preprocess_image(image_path)
 
-    with open(image_path, "rb") as f:
+    with open(cleaned_path, "rb") as f:
         image_bytes = f.read()
 
-    ext = image_path.lower().split(".")[-1]
+    ext = cleaned_path.lower().split(".")[-1]
     mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
 
     response = client.models.generate_content(

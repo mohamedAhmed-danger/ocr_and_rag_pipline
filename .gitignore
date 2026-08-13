@@ -2,3 +2,11 @@ myenv
 /myenv
 .env.example
 .env
+# Python Cache (these generate automatically and shouldn't be tracked)
+__pycache__/
+*.pyc
+
+# Virtual Environments
+myenv/
+venv/
+env/

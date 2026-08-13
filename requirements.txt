@@ -7,3 +7,6 @@ openpyxl
 faiss-cpu
 rapidfuzz
 pydantic
+opencv-python-headless 
+numpy
+pillow
